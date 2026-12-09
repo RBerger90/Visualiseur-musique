@@ -3,7 +3,8 @@
 #include <arduinoFFT.h>
 #include "Config.h"
 #include "LedEffects.h"
-#include "Encoder.h"
+#include "EncoderA.h"
+#include "EncoderB.h"
 #include "Button.h"
 #include "Fader.h"
 
@@ -13,9 +14,13 @@
 #define I2S_PORT I2S_NUM_0
 #define BUFFER_LEN 256
 
-#define ENCODER_CLK_PIN 32
-#define ENCODER_DT_PIN 33
-#define BUTTON_PIN 27
+#define ENCODER_A_CLK_PIN 25
+#define ENCODER_A_DT_PIN 26
+#define BUTTON_A_PIN 14
+
+#define ENCODER_B_CLK_PIN 32
+#define ENCODER_B_DT_PIN 33
+#define BUTTON_B_PIN 27
 
 // Fader wiper (OUTA). ADC1 input-only pin: it can only read, which is
 // exactly what a wiper driven by the fader's voltage divider needs.
@@ -238,8 +243,9 @@ void setup()
 {
   Serial.begin(115200);
   delay(500);
-  pinMode(BUTTON_PIN, INPUT_PULLUP);
-  encoderSetup(ENCODER_CLK_PIN, ENCODER_DT_PIN);
+  pinMode(BUTTON_A_PIN, INPUT_PULLUP);
+  encoderASetup(ENCODER_A_CLK_PIN, ENCODER_A_DT_PIN);
+  encoderBSetup(ENCODER_B_CLK_PIN, ENCODER_B_DT_PIN);
   faderSetup(FADER_PIN);
   setupI2S();
   ledEffectsSetup();
@@ -247,7 +253,7 @@ void setup()
 
 void loop()
 {
-  if (buttonPressed(BUTTON_PIN))
+  if (buttonPressed(BUTTON_A_PIN))
   {
     potMode = (PotMode)((potMode + 1) % POT_MODE_COUNT);
     Serial.print("pot mode = ");
@@ -260,7 +266,7 @@ void loop()
   // Drain the encoder every frame even outside mic sensitivity mode, so a
   // movement made in another mode doesn't get applied all at once when
   // coming back to this one.
-  int encoderDelta = encoderRead();
+  int encoderDelta = encoderARead();
 
   if (encoderDelta != 0)
   {
@@ -315,8 +321,6 @@ void loop()
   // Fader → brightness: re-apply only on a genuine wiper move (beyond the
   // deadband around the last applied position), never on ADC jitter.
   int faderRaw = faderReadRaw();
-  Serial.print("faderRaw = ");
-  Serial.println(faderRaw);
   if (!faderApplied || abs(faderRaw - appliedFaderRaw) > FADER_DEADBAND)
   {
     appliedFaderRaw = faderRaw;
@@ -326,11 +330,6 @@ void loop()
                          FADER_RAW_MIN, FADER_RAW_MAX,
                          FADER_BRIGHTNESS_MIN, FADER_BRIGHTNESS_MAX);
     ledEffectsSetBrightness(brightness);
-
-    Serial.print("faderRaw = ");
-    Serial.print(faderRaw);
-    Serial.print(", brightness = ");
-    Serial.println(brightness);
   }
 
   captureSamples();

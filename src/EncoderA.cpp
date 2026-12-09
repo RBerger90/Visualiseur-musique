@@ -1,4 +1,4 @@
-#include "Encoder.h"
+#include "EncoderA.h"
 #include <Arduino.h>
 
 namespace
@@ -48,7 +48,7 @@ namespace
   }
 }
 
-void encoderSetup(int clk, int dt)
+void encoderASetup(int index, int clk, int dt)
 {
   clkPin = clk;
   dtPin = dt;
@@ -62,7 +62,7 @@ void encoderSetup(int clk, int dt)
   attachInterrupt(digitalPinToInterrupt(dtPin), onPinChange, CHANGE);
 }
 
-int encoderRead()
+int encoderARead()
 {
   noInterrupts();
   int detents = pendingDetents;
