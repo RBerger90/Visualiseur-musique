@@ -273,8 +273,6 @@ void loop()
   if (buttonPressed(BUTTON_A_PIN))
   {
     potMode = (PotMode)((potMode + 1) % POT_MODE_COUNT);
-    Serial.print("pot mode = ");
-    Serial.println(potMode);
 
     paramHudTriggered = true;
     paramHudShownAt = millis();
@@ -285,10 +283,6 @@ void loop()
   // coming back to this one.
   int encoderADelta = encoderARead();
   int encoderBDelta = encoderBRead();
-  Serial.print("encoder A delta = ");
-  Serial.println(encoderADelta);
-  Serial.print("encoder B delta = ");
-  Serial.println(encoderBDelta);
 
   if (encoderADelta != 0)
   {
