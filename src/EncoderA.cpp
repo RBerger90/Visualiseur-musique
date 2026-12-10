@@ -48,7 +48,7 @@ namespace
   }
 }
 
-void encoderASetup(int index, int clk, int dt)
+void encoderASetup(int clk, int dt)
 {
   clkPin = clk;
   dtPin = dt;

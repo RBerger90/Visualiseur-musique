@@ -48,6 +48,23 @@ enum PotMode
 
 PotMode potMode = POT_MODE_MIC_SENSITIVITY;
 
+// Preset currently displayed; encoder B (rotation) cycles the gallery. A
+// preset pairs one visual effect with the parameter values it is shown
+// with (palette, hue, saturation... today the globals, later user-stored
+// custom presets). The order declared here is the rotation order. Snake
+// fill and scrolling text still exist in LedEffects but are out of the
+// gallery for now.
+enum PresetMode
+{
+  PRESET_SPECTRUM_BARS,
+  PRESET_SYMMETRIC_BARS,
+  PRESET_BARS_INVERTED,
+  PRESET_BARS_HOPPERS,
+  PRESET_MODE_COUNT
+};
+
+PresetMode presetMode = PRESET_SPECTRUM_BARS;
+
 // Current index into MIC_SENSITIVITY_LEVELS (2 = 1.0x, the default value).
 int micSensitivityLevel = 2;
 
@@ -266,56 +283,69 @@ void loop()
   // Drain the encoder every frame even outside mic sensitivity mode, so a
   // movement made in another mode doesn't get applied all at once when
   // coming back to this one.
-  int encoderDelta = encoderARead();
+  int encoderADelta = encoderARead();
+  int encoderBDelta = encoderBRead();
+  Serial.print("encoder A delta = ");
+  Serial.println(encoderADelta);
+  Serial.print("encoder B delta = ");
+  Serial.println(encoderBDelta);
 
-  if (encoderDelta != 0)
+  if (encoderADelta != 0)
   {
     paramHudTriggered = true;
     paramHudShownAt = millis();
+
+    switch (potMode)
+    {
+    case POT_MODE_MIC_SENSITIVITY:
+      // One detent = one level; clamped at the extremities (no wraparound, a
+      // sensitivity doesn't "restart" at 0.5x once 3.0x is exceeded).
+      micSensitivityLevel = constrain(
+          micSensitivityLevel + encoderADelta, 0, MIC_SENSITIVITY_LEVEL_COUNT - 1);
+      micSensitivity = MIC_SENSITIVITY_LEVELS[micSensitivityLevel];
+      break;
+    case POT_MODE_ANIM_SPEED:
+      // One detent = one level; clamped like micSensitivity (no wraparound, a
+      // speed doesn't "become" the slowest again once the fastest is
+      // exceeded). The delay is applied at the end of loop(), not here.
+      animSpeedLevel = constrain(
+          animSpeedLevel + encoderADelta, 0, FRAME_DELAY_LEVEL_COUNT - 1);
+      break;
+    case POT_MODE_COLOR_PALETTE:
+      // One detent = the next/previous palette, with circular wraparound
+      // (unlike micSensitivity, a palette has no bounds).
+      if (encoderADelta != 0)
+      {
+        int nextPalette = ((int)colorPalette + encoderADelta) % PALETTE_MODE_COUNT;
+        if (nextPalette < 0)
+          nextPalette += PALETTE_MODE_COUNT;
+
+        colorPalette = (PaletteMode)nextPalette;
+        ledEffectsSetPalette(colorPalette);
+      }
+      break;
+    case POT_MODE_HUE_ROTATION:
+      // baseHue is a uint8_t: the addition wraps around naturally on 0-255,
+      // no need to clamp it like micSensitivityLevel.
+      baseHue += encoderADelta * HUE_ROTATION_STEP;
+      ledEffectsSetHue(baseHue);
+      break;
+    case POT_MODE_SATURATION:
+      saturation = constrain((int)saturation + encoderADelta * SATURATION_STEP, 0, 255);
+      ledEffectsSetSaturation(saturation);
+      break;
+    default:
+      // Modes not wired to the encoder yet.
+      break;
+    }
   }
 
-  switch (potMode)
+  if (encoderBDelta != 0)
   {
-  case POT_MODE_MIC_SENSITIVITY:
-    // One detent = one level; clamped at the extremities (no wraparound, a
-    // sensitivity doesn't "restart" at 0.5x once 3.0x is exceeded).
-    micSensitivityLevel = constrain(
-        micSensitivityLevel + encoderDelta, 0, MIC_SENSITIVITY_LEVEL_COUNT - 1);
-    micSensitivity = MIC_SENSITIVITY_LEVELS[micSensitivityLevel];
-    break;
-  case POT_MODE_ANIM_SPEED:
-    // One detent = one level; clamped like micSensitivity (no wraparound, a
-    // speed doesn't "become" the slowest again once the fastest is
-    // exceeded). The delay is applied at the end of loop(), not here.
-    animSpeedLevel = constrain(
-        animSpeedLevel + encoderDelta, 0, FRAME_DELAY_LEVEL_COUNT - 1);
-    break;
-  case POT_MODE_COLOR_PALETTE:
-    // One detent = the next/previous palette, with circular wraparound
-    // (unlike micSensitivity, a palette has no bounds).
-    if (encoderDelta != 0)
-    {
-      int nextPalette = ((int)colorPalette + encoderDelta) % PALETTE_MODE_COUNT;
-      if (nextPalette < 0)
-        nextPalette += PALETTE_MODE_COUNT;
-
-      colorPalette = (PaletteMode)nextPalette;
-      ledEffectsSetPalette(colorPalette);
-    }
-    break;
-  case POT_MODE_HUE_ROTATION:
-    // baseHue is a uint8_t: the addition wraps around naturally on 0-255,
-    // no need to clamp it like micSensitivityLevel.
-    baseHue += encoderDelta * HUE_ROTATION_STEP;
-    ledEffectsSetHue(baseHue);
-    break;
-  case POT_MODE_SATURATION:
-    saturation = constrain((int)saturation + encoderDelta * SATURATION_STEP, 0, 255);
-    ledEffectsSetSaturation(saturation);
-    break;
-  default:
-    // Modes not wired to the encoder yet.
-    break;
+    int nextPreset = ((int)presetMode + encoderBDelta) % PRESET_MODE_COUNT;
+    if (nextPreset < 0)
+      nextPreset += PRESET_MODE_COUNT;
+    presetMode = (PresetMode)nextPreset;
   }
 
   // Fader → brightness: re-apply only on a genuine wiper move (beyond the
@@ -336,7 +366,24 @@ void loop()
   removeDC();
   computeBands();
 
-  effectSpectrumBars(bands);
+  // One visual per PresetMode; the HUD overwrites the first columns after
+  // the effect, so the dispatch must come before it.
+  switch (presetMode)
+  {
+  case PRESET_SYMMETRIC_BARS:
+    effectSymmetricBars(bands);
+    break;
+  case PRESET_BARS_INVERTED:
+    effectBarsInverted(bands);
+    break;
+  case PRESET_BARS_HOPPERS:
+    effectBarsHoppers(bands);
+    break;
+  case PRESET_SPECTRUM_BARS:
+  default:
+    effectSpectrumBars(bands);
+    break;
+  }
 
   bool paramHudVisible = paramHudTriggered &&
                          millis() - paramHudShownAt < PARAM_HUD_DURATION_MS;
