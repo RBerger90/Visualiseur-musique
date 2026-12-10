@@ -7,6 +7,7 @@
 #include "EncoderB.h"
 #include "Button.h"
 #include "Fader.h"
+#include "Settings.h"
 
 #define I2S_WS 15
 #define I2S_SD 13
@@ -14,13 +15,13 @@
 #define I2S_PORT I2S_NUM_0
 #define BUFFER_LEN 256
 
-#define ENCODER_A_CLK_PIN 25
-#define ENCODER_A_DT_PIN 26
-#define BUTTON_A_PIN 14
+#define ENCODER_A_CLK_PIN 32
+#define ENCODER_A_DT_PIN 33
+#define BUTTON_A_PIN 27
 
-#define ENCODER_B_CLK_PIN 32
-#define ENCODER_B_DT_PIN 33
-#define BUTTON_B_PIN 27
+#define ENCODER_B_CLK_PIN 25
+#define ENCODER_B_DT_PIN 26
+#define BUTTON_B_PIN 14
 
 // Fader wiper (OUTA). ADC1 input-only pin: it can only read, which is
 // exactly what a wiper driven by the fader's voltage divider needs.
@@ -131,6 +132,21 @@ const int FADER_DEADBAND = 20;
 // then).
 int appliedFaderRaw = 0;
 bool faderApplied = false;
+
+// Values to persist across power cycles, kept in sync with the working
+// globals below: every change marks them dirty, and Settings commits them
+// to NVS a couple of seconds after the last change (unplugging the device
+// is the only "power off" it has, so there is no save-at-shutdown).
+// Initialized with the same defaults as the globals, then overwritten by
+// settingsLoad(): a field absent from flash (fresh flash, new field) keeps
+// the default here.
+PersistedSettings settings = {
+    (uint8_t)PRESET_SPECTRUM_BARS,
+    2, // micSensitivityLevel, same default as micSensitivityLevel below
+    FRAME_DELAY_LEVEL_COUNT - 4,
+    PALETTE_RAINBOW_STATIC_H,
+    HUE_PINK,
+    255};
 
 // Settings indicator (effectParamHud): stays displayed for this long after
 // the last change (click or rotation), then disappears.
@@ -265,11 +281,34 @@ void setup()
   encoderBSetup(ENCODER_B_CLK_PIN, ENCODER_B_DT_PIN);
   faderSetup(FADER_PIN);
   setupI2S();
+
+  // Restore the last saved state over the defaults: a fresh flash (empty
+  // NVS) keeps the defaults, a re-plug comes back exactly where the user
+  // left it. The working globals are initialized from the restored values
+  // right after; the palette lives inside LedEffects, so it gets pushed
+  // through its setter.
+  settingsLoad(&settings);
+  presetMode = (PresetMode)constrain((int)settings.presetMode, 0, PRESET_MODE_COUNT - 1);
+  micSensitivityLevel = constrain(settings.micSensitivityLevel, 0, MIC_SENSITIVITY_LEVEL_COUNT - 1);
+  micSensitivity = MIC_SENSITIVITY_LEVELS[micSensitivityLevel];
+  animSpeedLevel = constrain(settings.animSpeedLevel, 0, FRAME_DELAY_LEVEL_COUNT - 1);
+  colorPalette = (PaletteMode)constrain((int)settings.colorPalette, 0, PALETTE_MODE_COUNT - 1);
+  baseHue = settings.baseHue;
+  saturation = settings.saturation;
+
   ledEffectsSetup();
+  ledEffectsSetPalette(colorPalette);
+  ledEffectsSetHue(baseHue);
+  ledEffectsSetSaturation(saturation);
 }
 
 void loop()
 {
+  // Commit the settings to NVS when the 2s settling delay after the last
+  // change has elapsed. Early in the frame so a change in this same frame
+  // starts the timer from here, not at the next frame.
+  settingsUpdate(settings);
+
   if (buttonPressed(BUTTON_A_PIN))
   {
     potMode = (PotMode)((potMode + 1) % POT_MODE_COUNT);
@@ -297,6 +336,8 @@ void loop()
       micSensitivityLevel = constrain(
           micSensitivityLevel + encoderADelta, 0, MIC_SENSITIVITY_LEVEL_COUNT - 1);
       micSensitivity = MIC_SENSITIVITY_LEVELS[micSensitivityLevel];
+      settings.micSensitivityLevel = micSensitivityLevel;
+      settingsMarkDirty();
       break;
     case POT_MODE_ANIM_SPEED:
       // One detent = one level; clamped like micSensitivity (no wraparound, a
@@ -304,6 +345,8 @@ void loop()
       // exceeded). The delay is applied at the end of loop(), not here.
       animSpeedLevel = constrain(
           animSpeedLevel + encoderADelta, 0, FRAME_DELAY_LEVEL_COUNT - 1);
+      settings.animSpeedLevel = animSpeedLevel;
+      settingsMarkDirty();
       break;
     case POT_MODE_COLOR_PALETTE:
       // One detent = the next/previous palette, with circular wraparound
@@ -316,6 +359,8 @@ void loop()
 
         colorPalette = (PaletteMode)nextPalette;
         ledEffectsSetPalette(colorPalette);
+        settings.colorPalette = colorPalette;
+        settingsMarkDirty();
       }
       break;
     case POT_MODE_HUE_ROTATION:
@@ -323,10 +368,14 @@ void loop()
       // no need to clamp it like micSensitivityLevel.
       baseHue += encoderADelta * HUE_ROTATION_STEP;
       ledEffectsSetHue(baseHue);
+      settings.baseHue = baseHue;
+      settingsMarkDirty();
       break;
     case POT_MODE_SATURATION:
       saturation = constrain((int)saturation + encoderADelta * SATURATION_STEP, 0, 255);
       ledEffectsSetSaturation(saturation);
+      settings.saturation = saturation;
+      settingsMarkDirty();
       break;
     default:
       // Modes not wired to the encoder yet.
@@ -340,6 +389,9 @@ void loop()
     if (nextPreset < 0)
       nextPreset += PRESET_MODE_COUNT;
     presetMode = (PresetMode)nextPreset;
+
+    settings.presetMode = (uint8_t)presetMode;
+    settingsMarkDirty();
   }
 
   // Fader → brightness: re-apply only on a genuine wiper move (beyond the
