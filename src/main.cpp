@@ -36,9 +36,12 @@ const int MIC_SENSITIVITY_LEVEL_COUNT =
 
 // What the encoder currently modifies; its button (a click on the shaft)
 // advances to the next mode. The order declared here is the click cycle
-// order.
+// order. The EFFECT mode is first: rotating the encoder there cycles the
+// visual gallery (it used to live on encoder B rotation, which now browses
+// the saved user preset slots instead).
 enum PotMode
 {
+  POT_MODE_EFFECT,
   POT_MODE_MIC_SENSITIVITY,
   POT_MODE_ANIM_SPEED,
   POT_MODE_COLOR_PALETTE,
@@ -430,26 +433,13 @@ void handleButtonAPress()
 // same reason as handleButtonAPress(): events can also arrive during the
 // frame delay (they are queued there), and this handler must run
 // identically for both sources.
+// One button B event. Only LONG presses do something now: the browser is
+// navigated with the encoder B rotation, not with clicks. A SHORT click is
+// ignored (explicitly guarded, so it can never fall into the long-press
+// branch by accident).
 void handleButtonBEvent(ButtonEvent buttonBEvent)
 {
-    if (buttonBEvent == BUTTON_EVENT_SHORT_PRESS)
-    {
-      if (presetBrowserVisible)
-      {
-        // Step to the next slot (wrapping 7 -> 0) and apply it live,
-        // whatever its state (the factory defaults for a blue slot).
-        presetBrowserIndex = (presetBrowserIndex + 1) % PRESET_SLOT_COUNT;
-        applyPresetSlot(presetBrowserIndex);
-      }
-      else
-      {
-        presetBrowserIndex = settings.activeSlot;
-      }
-
-      presetBrowserVisible = true;
-      presetBrowserShownAt = millis();
-    }
-    else // BUTTON_EVENT_LONG_PRESS
+    if (buttonBEvent == BUTTON_EVENT_LONG_PRESS)
     {
       if (presetBrowserVisible)
       {
@@ -523,6 +513,19 @@ void loop()
 
     switch (potMode)
     {
+    case POT_MODE_EFFECT:
+    {
+      // One detent = the next/previous effect of the gallery, circular
+      // wraparound (a gallery has no bounds, like the palettes).
+      int nextPreset = ((int)presetMode + encoderADelta) % PRESET_MODE_COUNT;
+      if (nextPreset < 0)
+        nextPreset += PRESET_MODE_COUNT;
+      presetMode = (PresetMode)nextPreset;
+
+      settings.presetMode = (uint8_t)presetMode;
+      settingsMarkDirty();
+      break;
+    }
     case POT_MODE_MIC_SENSITIVITY:
       // One detent = one level; clamped at the extremities (no wraparound, a
       // sensitivity doesn't "restart" at 0.5x once 3.0x is exceeded).
@@ -596,15 +599,28 @@ void loop()
   if (presetBrowserVisible && millis() - presetBrowserShownAt >= PARAM_HUD_DURATION_MS)
     presetBrowserVisible = false;
 
+  // Encoder B (rotation) browses the user preset slots: the first detent
+  // opens the browser on the active slot WITHOUT applying it (the current
+  // parameters are not clobbered just for opening the browser), then every
+  // detent steps forward/backward through the 8 slots (wrapping) and
+  // applies the selected one live, blue (factory defaults) or green. The
+  // save/reset long press is unchanged (see handleButtonBEvent()).
   if (encoderBDelta != 0)
   {
-    int nextPreset = ((int)presetMode + encoderBDelta) % PRESET_MODE_COUNT;
-    if (nextPreset < 0)
-      nextPreset += PRESET_MODE_COUNT;
-    presetMode = (PresetMode)nextPreset;
+    if (presetBrowserVisible)
+    {
+      // +delta with wraparound in BOTH directions (the browser is a loop).
+      presetBrowserIndex = ((presetBrowserIndex + encoderBDelta) % PRESET_SLOT_COUNT
+                            + PRESET_SLOT_COUNT) % PRESET_SLOT_COUNT;
+      applyPresetSlot(presetBrowserIndex);
+    }
+    else
+    {
+      presetBrowserIndex = settings.activeSlot;
+    }
 
-    settings.presetMode = (uint8_t)presetMode;
-    settingsMarkDirty();
+    presetBrowserVisible = true;
+    presetBrowserShownAt = millis();
   }
 
   // Fader → brightness: re-apply only on a genuine wiper move (beyond the
@@ -695,8 +711,13 @@ void loop()
       else if (potMode == POT_MODE_SATURATION)
         // Bucketed, same reasoning as baseHue above.
         barLevel = (saturation * MATRIX_HEIGHT) / 256;
+      else if (potMode == POT_MODE_EFFECT)
+        barLevel = (int)presetMode;
 
-      effectParamHud((int)potMode, barLevel);
+      // EFFECT: single marker LED rather than a filled bar (only 4
+      // gallery values, nothing to fill).
+      effectParamHud((int)potMode, barLevel, CRGB::MediumVioletRed,
+                     potMode != POT_MODE_EFFECT);
     }
   }
 

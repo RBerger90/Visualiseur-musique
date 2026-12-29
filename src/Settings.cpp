@@ -57,9 +57,22 @@ bool settingsLoadSlots(PresetSlotData *slots)
   size_t read = prefs.getBytes(KEY_PRESET_SLOTS, slots, blobSize);
   prefs.end();
 
+  if (read == blobSize)
+    return true;
+
+  // Legacy blob from the 8-slot firmware (8 structs, exactly half the
+  // current size): load it into the first 8 slots and rewrite the blob at
+  // the new size right away, so presets saved before the extension
+  // survive the update and the legacy size is not read again.
+  if (read == blobSize / 2)
+  {
+    settingsSaveSlots(slots);
+    return true;
+  }
+
   // Missing or shorter blob (firmware change): report "no saved slots"
   // rather than trusting a partially-filled array.
-  return read == blobSize;
+  return false;
 }
 
 void settingsSaveSlots(const PresetSlotData *slots)

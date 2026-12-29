@@ -365,20 +365,22 @@ void effectPresetBrowserHud(const CRGB slotColors[PRESET_SLOT_COUNT], int select
   const uint8_t DIMMED_VALUE = 40;
   selectedIndex = constrain(selectedIndex, 0, PRESET_SLOT_COUNT - 1);
 
+  // Two columns of MATRIX_HEIGHT cells: column 1 holds slots 0-7, column 0
+  // (formerly the always-off separator of the param HUD) holds slots 8-15.
+  // Both count bottom-up like the param HUD's value bar (one row per
+  // slot, slot 0 = bottom of column 1).
   for (int slot = 0; slot < PRESET_SLOT_COUNT; slot++)
   {
     CRGB color = slotColors[slot];
     if (slot != selectedIndex)
       color.nscale8_video(DIMMED_VALUE);
 
-    // Slot 0 at the bottom row, counting up like the param HUD's value
-    // bar (bottom-up, MATRIX_HEIGHT == PRESET_SLOT_COUNT == 8).
-    leds[ledIndex(1, slot)] = color;
+    int column = (slot < MATRIX_HEIGHT) ? 1 : 0;
+    int row = slot % MATRIX_HEIGHT;
+    leds[ledIndex(column, row)] = color;
   }
 
+  // Column 2 stays off: it separates the browser from the visual.
   for (int y = 0; y < MATRIX_HEIGHT; y++)
-  {
-    leds[ledIndex(0, y)] = CRGB::Black;
     leds[ledIndex(2, y)] = CRGB::Black;
-  }
 }
