@@ -337,8 +337,10 @@ void effectParamHud(int modeIndex, int barLevel, CRGB barColor, bool barFilled)
 
   for (int y = 0; y < MATRIX_HEIGHT; y++)
   {
-    bool isModeRow = y == MATRIX_HEIGHT - 1 - modeIndex;
-    leds[ledIndex(0, y)] = isModeRow ? CRGB::MediumVioletRed : CRGB::Black;
+    // Mode 0 = bottom row, counting up: same bottom-up direction as the
+    // value column (and as the browser slots), not top-down.
+    bool isModeRow = y == modeIndex;
+    leds[ledIndex(0, y)] = isModeRow ? CRGB::Violet : CRGB::Black;
   }
 
   for (int y = 0; y < MATRIX_HEIGHT; y++)
@@ -365,17 +367,18 @@ void effectPresetBrowserHud(const CRGB slotColors[PRESET_SLOT_COUNT], int select
   const uint8_t DIMMED_VALUE = 40;
   selectedIndex = constrain(selectedIndex, 0, PRESET_SLOT_COUNT - 1);
 
-  // Two columns of MATRIX_HEIGHT cells: column 1 holds slots 0-7, column 0
-  // (formerly the always-off separator of the param HUD) holds slots 8-15.
-  // Both count bottom-up like the param HUD's value bar (one row per
-  // slot, slot 0 = bottom of column 1).
+  // Two columns of MATRIX_HEIGHT cells, filling left to right and bottom
+  // to top: column 0 (formerly the always-off separator of the param HUD)
+  // holds slots 0-7 (slot 0 = bottom-left pixel), column 1 holds slots
+  // 8-15 (slot 8 = bottom of column 1). One row per slot, like the param
+  // HUD's value bar.
   for (int slot = 0; slot < PRESET_SLOT_COUNT; slot++)
   {
     CRGB color = slotColors[slot];
     if (slot != selectedIndex)
       color.nscale8_video(DIMMED_VALUE);
 
-    int column = (slot < MATRIX_HEIGHT) ? 1 : 0;
+    int column = (slot < MATRIX_HEIGHT) ? 0 : 1;
     int row = slot % MATRIX_HEIGHT;
     leds[ledIndex(column, row)] = color;
   }

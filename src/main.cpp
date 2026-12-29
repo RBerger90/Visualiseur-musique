@@ -503,8 +503,12 @@ void loop()
   // Drain the encoder every frame even outside mic sensitivity mode, so a
   // movement made in another mode doesn't get applied all at once when
   // coming back to this one.
-  int encoderADelta = encoderARead();
-  int encoderBDelta = encoderBRead();
+  // Rotation inverted for BOTH encoders and all modes: a detent in the
+  // clockwise direction now does what counter-clockwise did (and vice
+  // versa). Negating once here at the source is enough; every consumer
+  // (modes, gallery, browser, HUD bars) keeps its own logic.
+  int encoderADelta = -encoderARead();
+  int encoderBDelta = -encoderBRead();
 
   if (encoderADelta != 0)
   {
@@ -716,7 +720,7 @@ void loop()
 
       // EFFECT: single marker LED rather than a filled bar (only 4
       // gallery values, nothing to fill).
-      effectParamHud((int)potMode, barLevel, CRGB::MediumVioletRed,
+      effectParamHud((int)potMode, barLevel, CRGB::Violet,
                      potMode != POT_MODE_EFFECT);
     }
   }

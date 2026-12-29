@@ -92,7 +92,7 @@ void effectFillSnake(const int ledCount, const CRGB color);
 // - column 2: always off, separates the indicator from the rest of the
 //   visual.
 void effectParamHud(int modeIndex, int barLevel,
-                    CRGB barColor = CRGB::MediumVioletRed, bool barFilled = true);
+                    CRGB barColor = CRGB::Violet, bool barFilled = true);
 // Overlays the preset browser on the first 3 columns (call after the main
 // effect, same as effectParamHud):
 // - column 1: one cell per user preset slot, row 0 at the BOTTOM = slot 0
