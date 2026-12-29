@@ -51,10 +51,9 @@ PotMode potMode = POT_MODE_MIC_SENSITIVITY;
 
 // Preset currently displayed; encoder B (rotation) cycles the gallery. A
 // preset pairs one visual effect with the parameter values it is shown
-// with (palette, hue, saturation... today the globals, later user-stored
-// custom presets). The order declared here is the rotation order. Snake
-// fill and scrolling text still exist in LedEffects but are out of the
-// gallery for now.
+// with (palette, hue, saturation...). The order declared here is the
+// rotation order. Snake fill and scrolling text still exist in LedEffects
+// but are out of the gallery for now.
 enum PresetMode
 {
   PRESET_SPECTRUM_BARS,
@@ -65,6 +64,24 @@ enum PresetMode
 };
 
 PresetMode presetMode = PRESET_SPECTRUM_BARS;
+
+// User preset slots (saved by a long press on button B, browsed by short
+// presses). Empty until the first successful slot blob load: a slot only
+// becomes usable once occupied.
+PresetSlotData presetSlots[PRESET_SLOT_COUNT] = {};
+
+// Browser (slot column) visibility and selection. The browser reuses the
+// param HUD's 3 s inactivity timeout: presetBrowserShownAt is refreshed
+// by every click or save, and the column disappears PARAM_HUD_DURATION_MS
+// after the last one.
+bool presetBrowserVisible = false;
+int presetBrowserIndex = 0;
+unsigned long presetBrowserShownAt = 0;
+
+// "All slots full" message: shown for PARAM_HUD_DURATION_MS after a save
+// attempt with no free slot, replacing the visual for that time (the
+// scrolling text takes over the whole matrix).
+unsigned long pleinMessageShownAt = 0;
 
 // Current index into MIC_SENSITIVITY_LEVELS (2 = 1.0x, the default value).
 int micSensitivityLevel = 2;
@@ -142,6 +159,7 @@ bool faderApplied = false;
 // the default here.
 PersistedSettings settings = {
     (uint8_t)PRESET_SPECTRUM_BARS,
+    0, // activeSlot, slot 0 by default until one is picked
     2, // micSensitivityLevel, same default as micSensitivityLevel below
     FRAME_DELAY_LEVEL_COUNT - 4,
     PALETTE_RAINBOW_STATIC_H,
@@ -156,6 +174,17 @@ const unsigned long PARAM_HUD_DURATION_MS = 3000;
 // show at startup.
 bool paramHudTriggered = false;
 unsigned long paramHudShownAt = 0;
+
+// Button events observed outside the main event-handling pass of loop()
+// (during the frame delay at the end) are buffered here instead of being
+// dropped: at the slowest anim speed the blocking delay lasts 100 ms, a
+// whole short click (press AND release) can happen inside it, and a
+// button polled only once per loop would miss it. MAX_PENDING_B is far
+// above what a human can produce between two frames.
+const int MAX_PENDING_B = 8;
+int pendingAPresses = 0;
+ButtonEvent pendingBEvents[MAX_PENDING_B];
+int pendingBCount = 0;
 
 const uint16_t SAMPLES = 512;
 const uint32_t SAMPLE_RATE = 16000;
@@ -272,11 +301,90 @@ void removeDC()
   }
 }
 
+// Pushes one saved slot's snapshot into the working globals, the
+// persisted settings and the LedEffects setters: the exact same flow
+// setup() runs at boot, so a slot applied live looks identical to the
+// same state restored after a power cycle. Only meaningful for an
+// occupied slot.
+// Factory-default snapshot: what an unoccupied (blue) slot applies. Kept
+// in sync with the defaults of the working globals in setup().
+PresetSlotData defaultSlotData()
+{
+  PresetSlotData data = {};
+  data.occupied = false;
+  data.effect = (uint8_t)PRESET_SPECTRUM_BARS;
+  data.palette = (uint8_t)PALETTE_RAINBOW_STATIC_H;
+  data.hue = HUE_PINK;
+  data.saturation = 255;
+  data.animSpeedLevel = FRAME_DELAY_LEVEL_COUNT - 4;
+  data.micSensitivityLevel = 2;
+  return data;
+}
+
+void applyPresetSlot(int slot)
+{
+  const PresetSlotData &data =
+      presetSlots[slot].occupied ? presetSlots[slot] : defaultSlotData();
+
+  presetMode = (PresetMode)constrain((int)data.effect, 0, PRESET_MODE_COUNT - 1);
+  colorPalette = (PaletteMode)constrain((int)data.palette, 0, PALETTE_MODE_COUNT - 1);
+  baseHue = data.hue;
+  saturation = data.saturation;
+  animSpeedLevel = constrain((int)data.animSpeedLevel, 0, FRAME_DELAY_LEVEL_COUNT - 1);
+  micSensitivityLevel = constrain((int)data.micSensitivityLevel, 0, MIC_SENSITIVITY_LEVEL_COUNT - 1);
+  micSensitivity = MIC_SENSITIVITY_LEVELS[micSensitivityLevel];
+
+  settings.presetMode = (uint8_t)presetMode;
+  settings.activeSlot = (uint8_t)slot;
+  settings.colorPalette = colorPalette;
+  settings.baseHue = baseHue;
+  settings.saturation = saturation;
+  settings.animSpeedLevel = animSpeedLevel;
+  settings.micSensitivityLevel = micSensitivityLevel;
+  settingsMarkDirty();
+
+  ledEffectsSetPalette(colorPalette);
+  ledEffectsSetHue(baseHue);
+  ledEffectsSetSaturation(saturation);
+}
+
+// Saves the current parameter set into the slot the browser points at:
+// snapshot, immediate flash write (a slot save is a deliberate long press,
+// a couple of times per session at most, so no deferred commit needed),
+// and the slot becomes the active one.
+void saveCurrentParamsToSlot(int slot)
+{
+  PresetSlotData &data = presetSlots[slot];
+  data.occupied = true;
+  data.effect = (uint8_t)presetMode;
+  data.palette = (uint8_t)colorPalette;
+  data.hue = baseHue;
+  data.saturation = saturation;
+  data.animSpeedLevel = (uint8_t)animSpeedLevel;
+  data.micSensitivityLevel = (uint8_t)micSensitivityLevel;
+
+  settingsSaveSlots(presetSlots);
+
+  settings.activeSlot = (uint8_t)slot;
+  settingsMarkDirty();
+}
+
+// Color of one browser cell: a saved slot is green, an unoccupied one is
+// blue (it still applies: the factory-default parameter set). The active
+// slot is NOT colored differently: the brightness does that (the selected
+// cell is drawn at full brightness, the others dimmed), and the selected
+// cell is normally the active one anyway.
+CRGB browserCellColor(int slot)
+{
+  return presetSlots[slot].occupied ? CRGB::Green : CRGB::Blue;
+}
+
 void setup()
 {
   Serial.begin(115200);
   delay(500);
   pinMode(BUTTON_A_PIN, INPUT_PULLUP);
+  pinMode(BUTTON_B_PIN, INPUT_PULLUP);
   encoderASetup(ENCODER_A_CLK_PIN, ENCODER_A_DT_PIN);
   encoderBSetup(ENCODER_B_CLK_PIN, ENCODER_B_DT_PIN);
   faderSetup(FADER_PIN);
@@ -289,6 +397,7 @@ void setup()
   // through its setter.
   settingsLoad(&settings);
   presetMode = (PresetMode)constrain((int)settings.presetMode, 0, PRESET_MODE_COUNT - 1);
+  settings.activeSlot = constrain((int)settings.activeSlot, 0, PRESET_SLOT_COUNT - 1);
   micSensitivityLevel = constrain(settings.micSensitivityLevel, 0, MIC_SENSITIVITY_LEVEL_COUNT - 1);
   micSensitivity = MIC_SENSITIVITY_LEVELS[micSensitivityLevel];
   animSpeedLevel = constrain(settings.animSpeedLevel, 0, FRAME_DELAY_LEVEL_COUNT - 1);
@@ -296,26 +405,110 @@ void setup()
   baseHue = settings.baseHue;
   saturation = settings.saturation;
 
+  // Slot snapshots: a missing blob (fresh flash) leaves the slots empty,
+  // which is exactly what the zero-initialized array above represents.
+  settingsLoadSlots(presetSlots);
+
   ledEffectsSetup();
   ledEffectsSetPalette(colorPalette);
   ledEffectsSetHue(baseHue);
   ledEffectsSetSaturation(saturation);
 }
 
+// One click on button A: advance to the next parameter mode. Extracted
+// from loop() so buffered presses (see MAX_PENDING_B) run through the
+// exact same code path as an event read at the top of the frame.
+void handleButtonAPress()
+{
+  potMode = (PotMode)((potMode + 1) % POT_MODE_COUNT);
+
+  paramHudTriggered = true;
+  paramHudShownAt = millis();
+}
+
+// One button B event: browser open/step or save/reset. Extracted for the
+// same reason as handleButtonAPress(): events can also arrive during the
+// frame delay (they are queued there), and this handler must run
+// identically for both sources.
+void handleButtonBEvent(ButtonEvent buttonBEvent)
+{
+    if (buttonBEvent == BUTTON_EVENT_SHORT_PRESS)
+    {
+      if (presetBrowserVisible)
+      {
+        // Step to the next slot (wrapping 7 -> 0) and apply it live,
+        // whatever its state (the factory defaults for a blue slot).
+        presetBrowserIndex = (presetBrowserIndex + 1) % PRESET_SLOT_COUNT;
+        applyPresetSlot(presetBrowserIndex);
+      }
+      else
+      {
+        presetBrowserIndex = settings.activeSlot;
+      }
+
+      presetBrowserVisible = true;
+      presetBrowserShownAt = millis();
+    }
+    else // BUTTON_EVENT_LONG_PRESS
+    {
+      if (presetBrowserVisible)
+      {
+        // Reset: the slot goes back to the factory defaults (blue), and
+        // those defaults are applied right away (it stays selected, so it
+        // also becomes the active slot with its base parameters).
+        presetSlots[presetBrowserIndex] = defaultSlotData();
+        settingsSaveSlots(presetSlots);
+        applyPresetSlot(presetBrowserIndex);
+        presetBrowserShownAt = millis();
+      }
+      else
+      {
+        // Save the current parameters into the first free slot (lowest
+        // index first); if all 8 are occupied, just say so.
+        int freeSlot = -1;
+        for (int slot = 0; slot < PRESET_SLOT_COUNT; slot++)
+        {
+          if (!presetSlots[slot].occupied)
+          {
+            freeSlot = slot;
+            break;
+          }
+        }
+
+        if (freeSlot < 0)
+          pleinMessageShownAt = millis();
+        else
+        {
+          saveCurrentParamsToSlot(freeSlot);
+          presetBrowserIndex = freeSlot;
+          presetBrowserVisible = true;
+          presetBrowserShownAt = millis();
+        }
+      }
+    }
+}
+
 void loop()
 {
+  // Drain the buffered button events first (they arrived during the
+  // previous frame's delay, see the end of loop()): same handling path,
+  // in arrival order, whether they happened mid-delay or mid-frame.
+  while (pendingAPresses > 0)
+  {
+    pendingAPresses--;
+    handleButtonAPress();
+  }
+  for (int i = 0; i < pendingBCount; i++)
+    handleButtonBEvent(pendingBEvents[i]);
+  pendingBCount = 0;
+
   // Commit the settings to NVS when the 2s settling delay after the last
   // change has elapsed. Early in the frame so a change in this same frame
   // starts the timer from here, not at the next frame.
   settingsUpdate(settings);
 
   if (buttonPressed(BUTTON_A_PIN))
-  {
-    potMode = (PotMode)((potMode + 1) % POT_MODE_COUNT);
-
-    paramHudTriggered = true;
-    paramHudShownAt = millis();
-  }
+    handleButtonAPress();
 
   // Drain the encoder every frame even outside mic sensitivity mode, so a
   // movement made in another mode doesn't get applied all at once when
@@ -383,6 +576,26 @@ void loop()
     }
   }
 
+  // Button B drives the user preset slots. Every slot has a factory-
+  // default parameter set, so "empty" (blue) slots are applied like saved
+  // ones: short click = open the browser (first click lands on the active
+  // slot WITHOUT applying it, so the current parameters are not clobbered
+  // just for opening the browser), then every further click steps forward
+  // and applies the selected slot live, blue or green. Long press:
+  // - with the browser on screen: reset the selected slot to the factory
+  //   defaults (blue again, and those defaults are what gets applied);
+  // - without the browser: save the current parameters into the first
+  //   free slot (lowest index first); if all 8 are occupied, show the
+  //   "full" message instead and do nothing else.
+  ButtonEvent buttonBEvent = buttonUpdate(BUTTON_B_PIN);
+  if (buttonBEvent != BUTTON_EVENT_NONE)
+    handleButtonBEvent(buttonBEvent);
+
+  // Hide the browser after the usual 3 s of inactivity (no click, no
+  // save). The selection and visibility are independent of the param HUD.
+  if (presetBrowserVisible && millis() - presetBrowserShownAt >= PARAM_HUD_DURATION_MS)
+    presetBrowserVisible = false;
+
   if (encoderBDelta != 0)
   {
     int nextPreset = ((int)presetMode + encoderBDelta) % PRESET_MODE_COUNT;
@@ -413,7 +626,20 @@ void loop()
   computeBands();
 
   // One visual per PresetMode; the HUD overwrites the first columns after
-  // the effect, so the dispatch must come before it.
+  // the effect, so the dispatch must come before it. While the "full"
+  // message timer runs, the scrolling text takes over the whole matrix
+  // instead (nothing else is drawn during those 3 s).
+  if (millis() - pleinMessageShownAt < PARAM_HUD_DURATION_MS)
+  {
+    effectScrollingText("PLEIN", CRGB::Red);
+    ledEffectsShow();
+
+    uint16_t frameDelayMs = FRAME_DELAY_LEVELS_MS[animSpeedLevel];
+    if (frameDelayMs > 0)
+      delay(frameDelayMs);
+    return;
+  }
+
   switch (presetMode)
   {
   case PRESET_SYMMETRIC_BARS:
@@ -431,9 +657,22 @@ void loop()
     break;
   }
 
+  // The browser column takes priority over the param HUD when both are
+  // active (both draw over the same first columns): while choosing a
+  // preset, the parameter indicator gives way.
+  bool presetBrowserOnScreen = presetBrowserVisible &&
+                               millis() - presetBrowserShownAt < PARAM_HUD_DURATION_MS;
   bool paramHudVisible = paramHudTriggered &&
                          millis() - paramHudShownAt < PARAM_HUD_DURATION_MS;
-  if (paramHudVisible)
+
+  if (presetBrowserOnScreen)
+  {
+    CRGB slotColors[PRESET_SLOT_COUNT];
+    for (int slot = 0; slot < PRESET_SLOT_COUNT; slot++)
+      slotColors[slot] = browserCellColor(slot);
+    effectPresetBrowserHud(slotColors, presetBrowserIndex);
+  }
+  else if (paramHudVisible)
   {
     if (potMode == POT_MODE_HUE_ROTATION)
     {
@@ -464,6 +703,21 @@ void loop()
   ledEffectsShow();
 
   uint16_t frameDelayMs = FRAME_DELAY_LEVELS_MS[animSpeedLevel];
+  // Poll the buttons DURING the frame delay rather than blind-waiting: at
+  // the slowest speed the delay is 100 ms, and a short click landing
+  // entirely inside it would be missed by a button polled once per loop.
+  // The events are queued and handled at the top of the next frame.
   if (frameDelayMs > 0)
-    delay(frameDelayMs);
+  {
+    unsigned long frameEnd = millis() + frameDelayMs;
+    while (millis() < frameEnd)
+    {
+      if (buttonPressed(BUTTON_A_PIN))
+        pendingAPresses++;
+      ButtonEvent queuedEvent = buttonUpdate(BUTTON_B_PIN);
+      if (queuedEvent != BUTTON_EVENT_NONE && pendingBCount < MAX_PENDING_B)
+        pendingBEvents[pendingBCount++] = queuedEvent;
+      delay(2);
+    }
+  }
 }

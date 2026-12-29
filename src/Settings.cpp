@@ -18,14 +18,20 @@ namespace
   const unsigned long COMMIT_DELAY_MS = 2000;
 
   const char *KEY_PRESET = "preset";
+  const char *KEY_ACTIVE_SLOT = "activeSlot";
   const char *KEY_MIC_SENSITIVITY = "micSens";
   const char *KEY_ANIM_SPEED = "animSpeed";
   const char *KEY_PALETTE = "palette";
   const char *KEY_HUE = "hue";
   const char *KEY_SATURATION = "sat";
+
+  // All slots in one blob (one putBytes per save instead of 8*7 UChar
+  // keys): a single flash transaction, and adding a field to
+  // PresetSlotData only means invalidating the blob once.
+  const char *KEY_PRESET_SLOTS = "presetSlots";
 }
 
-// Every value fits in a byte (levels are small indexes, hue/saturation are
+// Every scalar fits in a byte (levels are small indexes, hue/saturation are
 // 0-255), so everything is stored as UChar: one uniform key type, and the
 // callers validate the loaded values against their own tables anyway.
 void settingsLoad(PersistedSettings *settings)
@@ -33,12 +39,33 @@ void settingsLoad(PersistedSettings *settings)
   prefs.begin("settings", false);
 
   settings->presetMode = prefs.getUChar(KEY_PRESET, settings->presetMode);
+  settings->activeSlot = prefs.getUChar(KEY_ACTIVE_SLOT, settings->activeSlot);
   settings->micSensitivityLevel = prefs.getUChar(KEY_MIC_SENSITIVITY, (uint8_t)settings->micSensitivityLevel);
   settings->animSpeedLevel = prefs.getUChar(KEY_ANIM_SPEED, (uint8_t)settings->animSpeedLevel);
   settings->colorPalette = (PaletteMode)prefs.getUChar(KEY_PALETTE, (uint8_t)settings->colorPalette);
   settings->baseHue = prefs.getUChar(KEY_HUE, settings->baseHue);
   settings->saturation = prefs.getUChar(KEY_SATURATION, settings->saturation);
 
+  prefs.end();
+}
+
+bool settingsLoadSlots(PresetSlotData *slots)
+{
+  prefs.begin("settings", false);
+
+  size_t blobSize = PRESET_SLOT_COUNT * sizeof(PresetSlotData);
+  size_t read = prefs.getBytes(KEY_PRESET_SLOTS, slots, blobSize);
+  prefs.end();
+
+  // Missing or shorter blob (firmware change): report "no saved slots"
+  // rather than trusting a partially-filled array.
+  return read == blobSize;
+}
+
+void settingsSaveSlots(const PresetSlotData *slots)
+{
+  prefs.begin("settings", false);
+  prefs.putBytes(KEY_PRESET_SLOTS, slots, PRESET_SLOT_COUNT * sizeof(PresetSlotData));
   prefs.end();
 }
 
@@ -57,6 +84,7 @@ void settingsUpdate(const PersistedSettings &settings)
 
   prefs.begin("settings", false);
   prefs.putUChar(KEY_PRESET, (uint8_t)settings.presetMode);
+  prefs.putUChar(KEY_ACTIVE_SLOT, settings.activeSlot);
   prefs.putUChar(KEY_MIC_SENSITIVITY, (uint8_t)settings.micSensitivityLevel);
   prefs.putUChar(KEY_ANIM_SPEED, (uint8_t)settings.animSpeedLevel);
   prefs.putUChar(KEY_PALETTE, (uint8_t)settings.colorPalette);

@@ -357,3 +357,28 @@ void effectParamHud(int modeIndex, int barLevel, CRGB barColor, bool barFilled)
   for (int y = 0; y < MATRIX_HEIGHT; y++)
     leds[ledIndex(2, y)] = CRGB::Black;
 }
+void effectPresetBrowserHud(const CRGB slotColors[PRESET_SLOT_COUNT], int selectedIndex)
+{
+  // Unselected cells are dimmed so the selection stands out even between
+  // two same-colored slots; the selected one keeps the caller's color at
+  // full brightness.
+  const uint8_t DIMMED_VALUE = 40;
+  selectedIndex = constrain(selectedIndex, 0, PRESET_SLOT_COUNT - 1);
+
+  for (int slot = 0; slot < PRESET_SLOT_COUNT; slot++)
+  {
+    CRGB color = slotColors[slot];
+    if (slot != selectedIndex)
+      color.nscale8_video(DIMMED_VALUE);
+
+    // Slot 0 at the bottom row, counting up like the param HUD's value
+    // bar (bottom-up, MATRIX_HEIGHT == PRESET_SLOT_COUNT == 8).
+    leds[ledIndex(1, slot)] = color;
+  }
+
+  for (int y = 0; y < MATRIX_HEIGHT; y++)
+  {
+    leds[ledIndex(0, y)] = CRGB::Black;
+    leds[ledIndex(2, y)] = CRGB::Black;
+  }
+}

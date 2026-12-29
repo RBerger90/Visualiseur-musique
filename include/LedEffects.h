@@ -93,3 +93,13 @@ void effectFillSnake(const int ledCount, const CRGB color);
 //   visual.
 void effectParamHud(int modeIndex, int barLevel,
                     CRGB barColor = CRGB::MediumVioletRed, bool barFilled = true);
+// Overlays the preset browser on the first 3 columns (call after the main
+// effect, same as effectParamHud):
+// - column 1: one cell per user preset slot, row 0 at the BOTTOM = slot 0
+//   (a slot is "counted" like the values of the param HUD, bottom-up).
+//   One color per slot, passed in by the caller (empty / saved / active).
+//   The selected slot is drawn at full brightness, the others dimmed, so
+//   the selection reads even between two same-colored cells.
+// - columns 0 and 2: always off, frame the browser column like the param
+//   HUD does.
+void effectPresetBrowserHud(const CRGB slotColors[PRESET_SLOT_COUNT], int selectedIndex);
